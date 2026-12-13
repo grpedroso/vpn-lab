@@ -1,0 +1,2 @@
+-r ourvpn/requirements.txt
+pytest>=8

@@ -1,0 +1,5 @@
+# Files run inside Linux containers must keep LF line endings,
+# even when the repo is checked out on Windows.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
