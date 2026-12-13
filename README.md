@@ -31,6 +31,7 @@ Wire format of every datagram:
 ourvpn/            our VPN (Python) and its Docker image
   crypto.py        packet encryption (ChaCha20-Poly1305)
   keygen.py        generates the pre-shared key
+  tun.py           creates and drives the TUN interface (Linux only)
   Dockerfile
 tests/             unit tests (pytest)
 secrets/           generated keys (git-ignored)
@@ -55,6 +56,22 @@ Build the image:
 
 ```bash
 docker build -t ourvpn ourvpn
+```
+
+Tests that touch a real TUN device are skipped outside Linux. Run the full
+suite inside the container, which has the required privileges:
+
+```bash
+docker run --rm --cap-add NET_ADMIN --device /dev/net/tun \
+  -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 ourvpn \
+  sh -c "pip install -q pytest && python -m pytest -p no:cacheprovider"
+```
+
+See a TUN interface in action: every packet the OS routes to `tun0` is printed.
+
+```bash
+docker run --rm -it --cap-add NET_ADMIN --device /dev/net/tun ourvpn \
+  sh -c "python tun.py --address 10.0.0.2/24 & sleep 1; ping -c 3 10.0.0.1"
 ```
 
 ## Our VPN vs WireGuard
