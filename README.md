@@ -35,12 +35,32 @@ the way, or uses a different key, the receiver drops it.
 ## Phase 1: our VPN in Docker
 
 Requirements: Docker with a Linux engine (Docker Desktop or Rancher Desktop on
-Windows/macOS) and a bash shell (Git Bash works on Windows).
+Windows/macOS) and Python 3 on the host (standard library only).
+
+### Dashboard
 
 ```bash
-scripts/demo.sh          # build, start, run the four tests, tear down
-scripts/demo.sh --keep   # same, but leave the containers running
+python lab/dashboard.py      # then open http://127.0.0.1:8080
 ```
+
+Start and stop the lab, run each check and see the evidence it was judged on:
+the ping times, the IP the website saw with and without the VPN, the same
+request captured inside the tunnel and on the wire side by side, and every
+forged packet next to the line the server logged when it dropped it. A live
+log of the server or the client runs beside the checks.
+
+The dashboard listens on 127.0.0.1 only and refuses requests from other web
+pages, because its endpoints start and stop containers.
+
+### Command line
+
+```bash
+python lab/checks.py         # build, start, run the four checks, tear down
+python lab/checks.py --keep  # same, but leave the containers running
+scripts/demo.sh              # the same thing, from bash
+```
+
+Both the dashboard and the command line run the checks in [lab/checks.py](lab/checks.py).
 
 The demo starts three containers on one Docker network that plays the internet:
 
@@ -105,7 +125,7 @@ PASS all 3 forged datagrams were dropped and the tunnel still works
 ### Exploring by hand
 
 ```bash
-python ourvpn/keygen.py secrets/vpn.key      # once; demo.sh does this if missing
+python ourvpn/keygen.py secrets/vpn.key      # once; checks.py does this if missing
 docker compose up -d --build
 docker compose logs -f vpn-server            # every packet is logged (--verbose)
 docker compose exec vpn-client ping 10.0.0.1
@@ -136,10 +156,13 @@ ourvpn/            our VPN (Python) and its Docker image
   client.py        client entry point (--route sends extra destinations through the VPN)
   server.py        server entry point (--nat lets clients reach other networks)
   Dockerfile
-lab/               helpers for the Docker demo
+lab/               the Docker lab: checks, dashboard and helpers
   whoami.py        fake website that answers with the caller's IP
   attack.py        sends forged datagrams the server must reject
-scripts/demo.sh    phase 1 end-to-end demo
+  checks.py        the four phase 1 checks (command line and dashboard)
+  dashboard.py     local dashboard server (standard library only)
+  dashboard/       the dashboard page
+scripts/demo.sh    runs lab/checks.py from bash
 docker-compose.yml phase 1 topology: client, server and website
 tests/             unit tests (pytest)
 secrets/           generated keys (git-ignored)

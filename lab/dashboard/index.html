@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VPN Lab, phase 1 checks</title>
+<meta name="description" content="Start the Docker lab and watch our VPN prove its tunnel, its NAT, its encryption and its tamper checks.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400;500&family=Atkinson+Hyperlegible+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+
+<header class="bar">
+  <div class="container bar__inner">
+    <a class="wordmark" href="/" aria-label="VPN Lab dashboard, home">VPN Lab</a>
+    <p class="bar__phase">Phase 1, our VPN in Docker</p>
+    <div class="env" aria-labelledby="env-label">
+      <span id="env-label" class="visually-hidden">Lab containers</span>
+      <ul class="env__list" id="env-list" aria-live="polite">
+        <li class="chip chip--skeleton" data-service="vpn-server">vpn-server</li>
+        <li class="chip chip--skeleton" data-service="vpn-client">vpn-client</li>
+        <li class="chip chip--skeleton" data-service="site">site</li>
+      </ul>
+      <button type="button" class="btn" id="btn-up">Start lab</button>
+      <button type="button" class="btn" id="btn-down">Stop lab</button>
+    </div>
+  </div>
+</header>
+
+<main class="container layout">
+  <section class="checks" aria-labelledby="checks-title">
+    <div class="checks__head">
+      <div>
+        <h1 id="checks-title">Four proofs the tunnel works</h1>
+        <p class="checks__lede" id="checks-hint">Each check runs inside the containers and shows what it measured.</p>
+      </div>
+      <button type="button" class="btn btn--primary" id="btn-all">Run all four</button>
+    </div>
+
+    <p class="alert" id="alert" role="alert" hidden></p>
+    <noscript><p class="alert">This page talks to the lab through JavaScript. Turn it on, or run <code>python lab/checks.py</code> instead.</p></noscript>
+
+    <ol class="panels">
+      <li class="check" id="check-tunnel" data-check="tunnel">
+        <div class="check__head">
+          <h2>The tunnel is up</h2>
+          <span class="chip" role="status" data-state="idle">Not run</span>
+          <button type="button" class="btn btn--run" data-run="tunnel">Run</button>
+        </div>
+        <p class="check__what">The client pings <span class="measured">10.0.0.1</span>, the server’s end of the tunnel.</p>
+        <div class="evidence" data-evidence>
+          <p class="empty">Three ping times appear here, each one a packet that crossed the tunnel and came back.</p>
+        </div>
+      </li>
+
+      <li class="check" id="check-ip" data-check="ip">
+        <div class="check__head">
+          <h2>The website sees another IP</h2>
+          <span class="chip" role="status" data-state="idle">Not run</span>
+          <button type="button" class="btn btn--run" data-run="ip">Run</button>
+        </div>
+        <p class="check__what">The same request to the lab’s website, once around the VPN and once through it.</p>
+        <div class="evidence" data-evidence>
+          <p class="empty">The address the website saw each time appears here.</p>
+        </div>
+      </li>
+
+      <li class="check check--lead" id="check-encryption" data-check="encryption">
+        <div class="check__head">
+          <h2>Nobody on the path can read it</h2>
+          <span class="chip" role="status" data-state="idle">Not run</span>
+          <button type="button" class="btn btn--run" data-run="encryption">Run</button>
+        </div>
+        <p class="check__what">One request carries a secret header. The server records it inside the tunnel and on the wire.</p>
+        <div class="evidence" data-evidence>
+          <p class="empty">Both recordings appear here side by side: the request in plain text, and the bytes a stranger would see.</p>
+        </div>
+      </li>
+
+      <li class="check" id="check-tamper" data-check="tamper">
+        <div class="check__head">
+          <h2>Forged packets are dropped</h2>
+          <span class="chip" role="status" data-state="idle">Not run</span>
+          <button type="button" class="btn btn--run" data-run="tamper">Run</button>
+        </div>
+        <p class="check__what">Random bytes, a packet sealed with another key, and a real packet with one bit flipped.</p>
+        <div class="evidence" data-evidence>
+          <p class="empty">Each forged packet appears here next to the line the server logged when it threw it away.</p>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <aside class="log" aria-labelledby="log-title">
+    <div class="log__head">
+      <h2 id="log-title">Live log</h2>
+      <div class="tabs" role="tablist" aria-label="Which container">
+        <button type="button" role="tab" id="tab-vpn-server" aria-selected="true" aria-controls="log-lines" data-service="vpn-server">Server</button>
+        <button type="button" role="tab" id="tab-vpn-client" aria-selected="false" aria-controls="log-lines" data-service="vpn-client" tabindex="-1">Client</button>
+      </div>
+    </div>
+    <div class="log__body" id="log-lines" role="tabpanel" aria-labelledby="tab-vpn-server" aria-live="off" tabindex="0">
+      <p class="empty" data-log-empty>The server writes a line for every packet it moves. Start the lab to see them.</p>
+    </div>
+  </aside>
+</main>
+
+</body>
+</html>
