@@ -32,6 +32,9 @@ ourvpn/            our VPN (Python) and its Docker image
   crypto.py        packet encryption (ChaCha20-Poly1305)
   keygen.py        generates the pre-shared key
   tun.py           creates and drives the TUN interface (Linux only)
+  tunnel.py        forwarding loop shared by client and server
+  client.py        client entry point
+  server.py        server entry point (optional NAT)
   Dockerfile
 tests/             unit tests (pytest)
 secrets/           generated keys (git-ignored)
