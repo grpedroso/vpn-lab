@@ -3,8 +3,13 @@
     python client.py --server vpn-server --key-file /run/secrets/vpn.key
     ping 10.0.0.1   # answered by the server, through the tunnel
 
-Only the tunnel subnet (10.0.0.0/24 by default) is routed through the VPN;
-sending all traffic through it comes in a later phase.
+Only the tunnel subnet (10.0.0.0/24 by default) is routed through the VPN,
+plus any destination given with --route, e.g. a website whose traffic should
+leave through the server:
+
+    python client.py --server vpn-server --key-file ... --route 172.30.0.100/32
+
+Sending all traffic through the VPN comes in a later phase.
 """
 
 from __future__ import annotations
@@ -33,6 +38,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--keepalive", type=float, default=25,
         help="seconds of silence before sending a keepalive; 0 disables (default: 25)",
     )
+    parser.add_argument(
+        "--route", action="append", default=[], metavar="CIDR",
+        help="also send traffic for this destination through the VPN (repeatable)",
+    )
     parser.add_argument("--verbose", action="store_true", help="log every packet")
     return parser.parse_args(argv)
 
@@ -56,6 +65,9 @@ def main(argv: list[str] | None = None) -> int:
 
     with sock, TunDevice.open(args.tun_name) as tun:
         tun.configure(args.address, args.mtu)
+        for destination in args.route:
+            tun.add_route(destination)
+            log.info("routing %s through %s", destination, tun.name)
         tunnel = Tunnel(tun, sock, cipher, peer=server, keepalive=args.keepalive or None)
         log.info("%s is %s, tunneling to %s", tun.name, args.address, format_address(server))
         try:

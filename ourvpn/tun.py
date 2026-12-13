@@ -86,6 +86,11 @@ class TunDevice:
         _ip("link", "set", "dev", self.name, "mtu", str(mtu))
         _ip("link", "set", "dev", self.name, "up")
 
+    def add_route(self, destination: str) -> None:
+        """Send traffic for `destination` (e.g. "203.0.113.7/32") through this interface."""
+        network = ipaddress.ip_network(destination)  # validates the CIDR string
+        _ip("route", "add", str(network), "dev", self.name)
+
     def read(self) -> bytes:
         """Block until the kernel routes a packet to this interface and return it."""
         return os.read(self._fd, READ_SIZE)

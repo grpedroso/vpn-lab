@@ -89,6 +89,17 @@ def test_packets_routed_to_the_subnet_reach_our_program():
 
 
 @needs_tun
+def test_route_sends_traffic_through_the_interface():
+    with TunDevice.open("tuntest3") as tun:
+        tun.configure("10.96.0.2/24")
+        tun.add_route("192.0.2.7/32")
+        route = subprocess.run(
+            ["ip", "route", "get", "192.0.2.7"], capture_output=True, text=True, check=True
+        ).stdout
+    assert "dev tuntest3" in route
+
+
+@needs_tun
 def test_mtu_outside_range_is_rejected():
     with TunDevice.open("tuntest2") as tun, pytest.raises(ValueError):
         tun.configure("10.97.0.2/24", mtu=MAX_MTU + 1)

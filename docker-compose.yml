@@ -1,0 +1,80 @@
+# Phase 1: our VPN running entirely on one machine.
+#
+#   vpn-client (172.30.0.20) ==== encrypted UDP 51821 ====> vpn-server (172.30.0.10)
+#        tun0 10.0.0.2                                            tun0 10.0.0.1
+#                                                                     | NAT
+#   site (172.30.0.100): a fake website that answers with the caller's IP
+#
+# All three share the "internet" network, like machines on the real internet.
+# The client routes only 10.0.0.0/24 and the site through the tunnel, so the
+# site sees the client's own IP without the VPN and the server's IP with it.
+#
+# Usage:
+#   python ourvpn/keygen.py secrets/vpn.key   # once (or let scripts/demo.sh do it)
+#   docker compose up -d --build
+#   docker compose exec vpn-client ping 10.0.0.1
+#   docker compose logs -f vpn-server
+
+name: vpn-lab
+
+x-vpn-node: &vpn-node
+  build: ./ourvpn
+  image: ourvpn
+  cap_add: [NET_ADMIN]          # create the TUN device, set routes and iptables
+  devices: ["/dev/net/tun:/dev/net/tun"]
+  secrets: [vpn.key]            # mounted read-only at /run/secrets/vpn.key
+  restart: unless-stopped
+
+services:
+  vpn-server:
+    <<: *vpn-node
+    command:
+      - python
+      - server.py
+      - --key-file=/run/secrets/vpn.key
+      - --nat
+      - --verbose
+    sysctls:
+      net.ipv4.ip_forward: 1    # required for NAT; /proc/sys is read-only in containers
+    networks:
+      internet:
+        ipv4_address: 172.30.0.10
+
+  vpn-client:
+    <<: *vpn-node
+    command:
+      - python
+      - client.py
+      - --server=vpn-server
+      - --key-file=/run/secrets/vpn.key
+      - --route=172.30.0.100/32
+      - --verbose
+    environment:
+      PYTHONPATH: /app          # lets lab/attack.py import our crypto module
+    volumes:
+      - ./lab:/lab:ro
+    depends_on: [vpn-server]
+    networks:
+      internet:
+        ipv4_address: 172.30.0.20
+
+  site:
+    image: ourvpn
+    depends_on: [vpn-server]    # makes sure the image is built first
+    command: [python, /lab/whoami.py]
+    volumes:
+      - ./lab:/lab:ro
+    restart: unless-stopped
+    networks:
+      internet:
+        ipv4_address: 172.30.0.100
+
+networks:
+  internet:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+secrets:
+  vpn.key:
+    file: ./secrets/vpn.key
