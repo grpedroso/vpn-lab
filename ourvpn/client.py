@@ -15,6 +15,7 @@ Sending all traffic through the VPN comes in a later phase.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import logging
 import socket
 import sys
@@ -53,6 +54,19 @@ def resolve(host: str, port: int) -> tuple[str, int]:
     return ip, port
 
 
+def route_covering(routes: list[str], ip: str) -> str | None:
+    """Return the first route that contains ip, or None.
+
+    Routing the server's own address into the tunnel makes every encrypted
+    datagram re-enter tun0, so nothing would ever reach the server.
+    """
+    address = ipaddress.ip_address(ip)
+    for route in routes:
+        if address in ipaddress.ip_network(route, strict=False):
+            return route
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     setup_logging(args.verbose)
@@ -60,6 +74,11 @@ def main(argv: list[str] | None = None) -> int:
 
     cipher = PacketCipher(load_key(args.key_file))
     server = resolve(args.server, args.port)
+    bad_route = route_covering(args.route, server[0])
+    if bad_route:
+        log.error("--route %s covers the server address %s; it would loop through the tunnel",
+                  bad_route, server[0])
+        return 2
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("0.0.0.0", 0))  # any free local port
 

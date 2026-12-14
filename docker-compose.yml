@@ -23,7 +23,6 @@ x-vpn-node: &vpn-node
   cap_add: [NET_ADMIN]          # create the TUN device, set routes and iptables
   devices: ["/dev/net/tun:/dev/net/tun"]
   secrets: [vpn.key]            # mounted read-only at /run/secrets/vpn.key
-  restart: unless-stopped
 
 services:
   vpn-server:
@@ -64,7 +63,6 @@ services:
     command: [python, /lab/whoami.py]
     volumes:
       - ./lab:/lab:ro
-    restart: unless-stopped
     networks:
       internet:
         ipv4_address: 172.30.0.100
