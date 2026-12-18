@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VPN Lab, phase 2 checks</title>
+<meta name="description" content="Connect a WireGuard client to the VPS and watch it prove its tunnel, the new public IP and its encryption.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400;500&family=Atkinson+Hyperlegible+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body data-api="/api/p2">
+
+<header class="bar">
+  <div class="container bar__inner">
+    <a class="wordmark" href="/" aria-label="VPN Lab dashboard, home">VPN Lab</a>
+    <nav class="phases" aria-label="Phases">
+      <a href="/">Phase 1, our VPN in Docker</a>
+      <a href="/phase2.html" aria-current="page">Phase 2, WireGuard on the VPS</a>
+    </nav>
+    <div class="env" aria-labelledby="env-label">
+      <span id="env-label" class="visually-hidden">VPS and WireGuard client</span>
+      <ul class="env__list" id="env-list" aria-live="polite">
+        <li class="chip chip--skeleton" data-service="vps">vps</li>
+        <li class="chip chip--skeleton" data-service="wireguard-client">wireguard-client</li>
+      </ul>
+      <button type="button" class="btn" id="btn-up">Connect client</button>
+      <button type="button" class="btn" id="btn-down">Disconnect</button>
+    </div>
+  </div>
+</header>
+
+<main class="container layout">
+  <section class="checks" aria-labelledby="checks-title">
+    <div class="checks__head">
+      <div>
+        <h1 id="checks-title">Three proofs WireGuard works</h1>
+        <p class="checks__lede" id="checks-hint">Each check runs in the client container or, over SSH, on the VPS.</p>
+      </div>
+      <button type="button" class="btn btn--primary" id="btn-all">Run all three</button>
+    </div>
+
+    <p class="alert" id="alert" role="alert" hidden></p>
+    <noscript><p class="alert">This page talks to the lab through JavaScript. Turn it on, or run <code>python lab/checks_phase2.py</code> instead.</p></noscript>
+
+    <ol class="panels">
+      <li class="check" id="check-tunnel" data-check="tunnel">
+        <div class="check__head">
+          <h2>The tunnel is up</h2>
+          <span class="chip" role="status" data-state="idle">Not run</span>
+          <button type="button" class="btn btn--run" data-run="tunnel">Run</button>
+        </div>
+        <p class="check__what">A recent WireGuard handshake, and pings to <span class="measured">10.8.0.1</span>, the VPS’s end of the tunnel.</p>
+        <div class="evidence" data-evidence>
+          <p class="empty">Three ping times appear here, each one a packet that went to the VPS and back.</p>
+        </div>
+      </li>
+
+      <li class="check" id="check-ip" data-check="ip">
+        <div class="check__head">
+          <h2>The internet sees the VPS</h2>
+          <span class="chip" role="status" data-state="idle">Not run</span>
+          <button type="button" class="btn btn--run" data-run="ip">Run</button>
+        </div>
+        <p class="check__what">The same question to ifconfig.me, once around the VPN and once through it.</p>
+        <div class="evidence" data-evidence>
+          <p class="empty">The public address ifconfig.me saw each time appears here.</p>
+        </div>
+      </li>
+
+      <li class="check check--lead" id="check-encryption" data-check="encryption">
+        <div class="check__head">
+          <h2>Nobody on the path can read it</h2>
+          <span class="chip" role="status" data-state="idle">Not run</span>
+          <button type="button" class="btn btn--run" data-run="encryption">Run</button>
+        </div>
+        <p class="check__what">One request carries a secret header. The VPS records it inside wg0 and on its network card.</p>
+        <div class="evidence" data-evidence>
+          <p class="empty">Both recordings appear here side by side: the request in plain text, and the bytes a stranger would see.</p>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <aside class="log" aria-labelledby="log-title">
+    <div class="log__head">
+      <h2 id="log-title">Live packets</h2>
+      <div class="tabs" role="tablist" aria-label="Where to listen">
+        <button type="button" role="tab" id="tab-vps" aria-selected="true" aria-controls="log-lines" data-service="vps">VPS wire</button>
+        <button type="button" role="tab" id="tab-wireguard-client" aria-selected="false" aria-controls="log-lines" data-service="wireguard-client" tabindex="-1">Client wg0</button>
+      </div>
+    </div>
+    <div class="log__body" id="log-lines" role="tabpanel" aria-labelledby="tab-vps" aria-live="off" tabindex="0">
+      <p class="empty" data-log-empty>The VPS lists every encrypted datagram it receives. Connect the client to see them.</p>
+    </div>
+  </aside>
+</main>
+
+</body>
+</html>

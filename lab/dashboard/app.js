@@ -1,11 +1,16 @@
-// Phase 1 dashboard: talks to lab/dashboard.py, which drives lab/checks.py.
-// Everything that comes back from the containers is inserted as text, never as HTML.
+// Dashboard for both phases: talks to lab/dashboard.py, which drives lab/checks.py
+// (phase 1) or lab/checks_phase2.py (phase 2). The page says which: <body data-api>,
+// its check cards and its log tabs. Everything that comes back from the containers
+// is inserted as text, never as HTML.
 
-const CHECKS = ["tunnel", "ip", "encryption", "tamper"];
 const STATUS_EVERY_MS = 5000;
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+
+const API = document.body.dataset.api || "/api";
+const CHECKS = $$("[data-check]").map((card) => card.dataset.check);
+const LOG_SERVICES = $$('[role="tab"]').map((tab) => tab.dataset.service);
 
 let labRunning = false;
 let actionRunning = false;
@@ -55,7 +60,7 @@ function renderStatus(status) {
   } else {
     labRunning = status.running;
     list.replaceChildren(...Object.entries(status.services).map(([name, state]) =>
-      el("li", { class: "chip", "data-state": SERVICE_STATE[state] || "busy", title: `${name}: ${state}`, text: name })));
+      el("li", { class: "chip", "data-state": SERVICE_STATE[state] || "busy", title: `${name}: ${state}`, text: status.labels?.[name] || name })));
     if ($("#alert").textContent.includes("Docker")) showAlert("");
   }
   updateControls();
@@ -74,7 +79,7 @@ function updateControls() {
 
 async function refreshStatus() {
   try {
-    renderStatus(await api("/api/status"));
+    renderStatus(await api(`${API}/status`));
   } catch (error) {
     labRunning = false;
     updateControls();
@@ -88,7 +93,7 @@ async function environment(action, button) {
   updateControls();
   showAlert("");
   try {
-    renderStatus(await api(`/api/${action}`, "POST"));
+    renderStatus(await api(`${API}/${action}`, "POST"));
     if (action === "up") connectLog();
   } catch (error) {
     showAlert(`Could not ${action === "up" ? "start" : "stop"} the lab: ${error.message}`);
@@ -120,13 +125,15 @@ const RENDER = {
   },
 
   ip(evidence) {
+    const [around, through] = evidence.labels || ["Around the VPN, out of eth0", "Through the VPN, into tun0"];
+    const [client, server] = evidence.names || ["the client", "the server"];
     const row = (kind, sign, label, value, whose) => el("div", { class: `diff__row diff__row--${kind}` },
       el("span", { class: "diff__sign", "aria-hidden": "true", text: sign }),
       el("dt", { text: label }),
       el("dd", {}, value || "no answer", value ? el("small", { text: whose }) : null));
     return el("dl", { class: "diff" },
-      row("minus", "-", "Around the VPN, out of eth0", evidence.direct, evidence.direct === evidence.client_ip ? "the client" : ""),
-      row("plus", "+", "Through the VPN, into tun0", evidence.via_vpn, evidence.via_vpn === evidence.server_ip ? "the server" : ""));
+      row("minus", "-", around, evidence.direct, evidence.direct === evidence.client_ip ? client : ""),
+      row("plus", "+", through, evidence.via_vpn, evidence.via_vpn === evidence.server_ip ? server : ""));
   },
 
   encryption(evidence) {
@@ -139,14 +146,14 @@ const RENDER = {
     });
     const wire = el("pre", { class: "code code--wire", text: evidence.wire_hex.map((line) => line.replace(/^0x[0-9a-f]+:\s+/, "")).join("\n") || "nothing captured" });
     const header = evidence.wire_length
-      ? `one UDP datagram of ${evidence.wire_length} bytes to port 51821`
+      ? `one UDP datagram of ${evidence.wire_length} bytes to port ${evidence.port}`
       : "no datagram captured";
     return el("div", { class: "captures" },
       el("figure", { class: "capture" },
-        el("figcaption", {}, "tun0, after the server decrypted it", el("span", { text: `${evidence.tun_packets} packets recorded` })),
+        el("figcaption", {}, evidence.inside || "tun0, after the server decrypted it", el("span", { text: `${evidence.tun_packets} packets recorded` })),
         request),
       el("figure", { class: "capture" },
-        el("figcaption", {}, "eth0, as anyone on the path sees it", el("span", { text: header })),
+        el("figcaption", {}, evidence.outside || "eth0, as anyone on the path sees it", el("span", { text: header })),
         wire));
   },
 
@@ -174,7 +181,7 @@ async function runCheck(name) {
   button.setAttribute("aria-busy", "true");
   evidence.replaceChildren(skeleton());
   try {
-    const result = await api(`/api/check/${name}`, "POST");
+    const result = await api(`${API}/check/${name}`, "POST");
     setChip(card, result.passed ? "passed" : "failed", result.passed ? "Passed" : "Failed");
     const drawn = Object.keys(result.evidence).length ? RENDER[name](result.evidence) : null;
     evidence.replaceChildren(...[drawn, el("p", { class: result.passed ? "verdict" : "failure", text: capitalize(result.summary) + "." })].filter(Boolean));
@@ -211,7 +218,7 @@ const MAX_LINES = 400;
 
 function currentService() {
   const wanted = new URLSearchParams(location.search).get("log");
-  return wanted === "vpn-client" ? "vpn-client" : "vpn-server";
+  return LOG_SERVICES.includes(wanted) ? wanted : LOG_SERVICES[0];
 }
 
 function connectLog() {
@@ -220,7 +227,7 @@ function connectLog() {
   if (source) source.close();
   body.replaceChildren(skeleton());
   let received = false;
-  source = new EventSource(`/api/logs?service=${service}`);
+  source = new EventSource(`${API}/logs?service=${service}`);
   source.onmessage = (event) => {
     if (!received) { body.replaceChildren(); received = true; }
     const pinned = body.scrollHeight - body.scrollTop - body.clientHeight < 24;
@@ -247,7 +254,7 @@ function selectTab(tab) {
   }
   $("#log-lines").setAttribute("aria-labelledby", tab.id);
   const url = new URL(location.href);
-  if (tab.dataset.service === "vpn-server") url.searchParams.delete("log");
+  if (tab.dataset.service === LOG_SERVICES[0]) url.searchParams.delete("log");
   else url.searchParams.set("log", tab.dataset.service);
   history.replaceState(null, "", url);
   connectLog();

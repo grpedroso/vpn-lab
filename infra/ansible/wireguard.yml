@@ -1,0 +1,111 @@
+# Turns the VPS into a WireGuard server and writes the matching client config
+# (and a QR code for the phone app) to secrets/wireguard/.
+# Run it through scripts/ansible.sh. Safe to run again: keys are made only once.
+
+- name: WireGuard server
+  hosts: all
+  remote_user: ubuntu
+  become: true
+  vars:
+    ansible_ssh_common_args: >-
+      -o UserKnownHostsFile=/work/secrets/ssh/known_hosts
+      -o StrictHostKeyChecking=accept-new
+    wg_port: 51820
+    wg_subnet: 10.8.0.0/24 # our VPN keeps 10.0.0.0/24, so both can run side by side
+    wg_server_address: 10.8.0.1/24
+    wg_client_address: 10.8.0.2/32
+    wg_dir: /etc/wireguard
+    out_dir: /work/secrets/wireguard
+
+  tasks:
+    - name: Install the WireGuard tools (the module ships with Ubuntu's kernel) and tcpdump
+      ansible.builtin.apt:
+        name: [wireguard-tools, tcpdump] # tcpdump: the phase 2 checks capture on the VPS
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Let the kernel forward packets between interfaces, needed for NAT
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/99-vpn-lab.conf
+        content: "net.ipv4.ip_forward = 1\n"
+        mode: "0644"
+      notify: Apply sysctl
+
+    # shortcut: the client key is generated here and copied out; with more than
+    # one client, each device should make its own key and send only the public half.
+    - name: Generate the server and client key pairs, once
+      ansible.builtin.shell: umask 077 && wg genkey | tee {{ item }}.key | wg pubkey > {{ item }}.pub
+      args:
+        chdir: "{{ wg_dir }}"
+        creates: "{{ wg_dir }}/{{ item }}.key"
+      loop: [server, client]
+
+    - name: Read the keys the client config needs (the server key never leaves the VPS)
+      ansible.builtin.slurp:
+        src: "{{ wg_dir }}/{{ item }}"
+      loop: [server.pub, client.key, client.pub]
+      register: slurped
+      no_log: true
+
+    - name: Index the keys by file name
+      ansible.builtin.set_fact:
+        wg_keys: "{{ dict(slurped.results | map(attribute='item') | zip(slurped.results | map(attribute='content') | map('b64decode') | map('trim'))) }}"
+      no_log: true
+
+    - name: Write the server config
+      ansible.builtin.copy:
+        dest: "{{ wg_dir }}/wg0.conf"
+        mode: "0600"
+        content: |
+          [Interface]
+          Address = {{ wg_server_address }}
+          ListenPort = {{ wg_port }}
+          PostUp = wg set %i private-key {{ wg_dir }}/server.key
+          PostUp = iptables -t nat -A POSTROUTING -s {{ wg_subnet }} -o {{ ansible_default_ipv4.interface }} -j MASQUERADE
+          PostDown = iptables -t nat -D POSTROUTING -s {{ wg_subnet }} -o {{ ansible_default_ipv4.interface }} -j MASQUERADE
+
+          [Peer]
+          PublicKey = {{ wg_keys['client.pub'] }}
+          AllowedIPs = {{ wg_client_address }}
+      notify: Restart WireGuard
+
+    - name: Start WireGuard now and at every boot
+      ansible.builtin.systemd_service:
+        name: wg-quick@wg0
+        enabled: true
+        state: started
+
+    - name: Write the client config to secrets/wireguard/
+      delegate_to: localhost
+      become: false
+      block:
+        - name: Client config (sends all traffic through the VPS)
+          ansible.builtin.copy:
+            dest: "{{ out_dir }}/client.conf"
+            mode: "0600"
+            content: |
+              [Interface]
+              PrivateKey = {{ wg_keys['client.key'] }}
+              Address = {{ wg_client_address }}
+              DNS = 1.1.1.1
+
+              [Peer]
+              PublicKey = {{ wg_keys['server.pub'] }}
+              Endpoint = {{ inventory_hostname }}:{{ wg_port }}
+              AllowedIPs = 0.0.0.0/0
+              PersistentKeepalive = 25
+          no_log: true
+
+        - name: QR code for the WireGuard phone app
+          ansible.builtin.command: qrencode -t png -o {{ out_dir }}/client.png -r {{ out_dir }}/client.conf
+          changed_when: true
+
+  handlers:
+    - name: Apply sysctl
+      ansible.builtin.command: sysctl --system
+      changed_when: true
+
+    - name: Restart WireGuard
+      ansible.builtin.systemd_service:
+        name: wg-quick@wg0
+        state: restarted

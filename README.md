@@ -28,7 +28,7 @@ the way, or uses a different key, the receiver drops it.
 ## Roadmap
 
 1. **Our VPN in Docker**: client and server containers on one machine. Proves the tunnel and the encryption work. *(done)*
-2. **VPS with WireGuard**: Terraform creates the cloud machine, Ansible installs WireGuard and the firewall.
+2. **VPS with WireGuard**: Terraform creates the cloud machine, Ansible installs WireGuard and the firewall. *(done)*
 3. **Our VPN on the VPS**: the same Ansible playbook also deploys `server.py`. Now the public IP really changes.
 4. **Comparison**: throughput, latency and CPU usage of both VPNs.
 
@@ -40,7 +40,7 @@ Windows/macOS) and Python 3 on the host (standard library only).
 ### Dashboard
 
 ```bash
-python lab/dashboard.py      # then open http://127.0.0.1:8080
+python lab/dashboard.py      # then open http://127.0.0.1:8080 (phase 2: /phase2.html)
 ```
 
 Start and stop the lab, run each check and see the evidence it was judged on:
@@ -145,6 +145,69 @@ docker compose down
 - **Inside Docker the public IP does not change**: the "friend" lives in your own house.
   That arrives with the VPS in phase 3.
 
+## Phase 2: WireGuard on a VPS
+
+The reference VPN on a real cloud machine: an AWS VM in Ohio (`us-east-2`),
+created by Terraform and set up by Ansible. Both run in containers, so the host
+needs only Docker and the AWS CLI.
+
+```
+this machine ========== WireGuard, UDP 51820 ====> VPS (wg0 10.8.0.1 + NAT) ----> internet
+                                                         websites see the VPS address
+```
+
+### Set it up
+
+```bash
+aws login --profile vpn-lab --region us-east-2   # a personal account; lasts 12 hours
+ssh-keygen -t ed25519 -N "" -C vpn-lab -f secrets/ssh/vpn-lab   # once
+cp infra/terraform/terraform.tfvars.example infra/terraform/terraform.tfvars
+#   then set admin_cidr to your public IP: curl -4 ifconfig.me
+
+scripts/terraform.sh init
+scripts/terraform.sh plan      # review: 3 to add (VM, firewall, SSH key)
+scripts/terraform.sh apply
+scripts/ansible.sh             # WireGuard, forwarding, NAT; writes secrets/wireguard/
+```
+
+- **Terraform** ([infra/terraform/](infra/terraform/)) uses the account's default VPC
+  and creates one Ubuntu 24.04 `t3.micro`, its SSH key and a security group: SSH
+  from `admin_cidr` only, UDP 51820 (WireGuard) and 51821 (our VPN, phase 3) from
+  anywhere. [scripts/terraform.sh](scripts/terraform.sh) always uses the `vpn-lab`
+  profile and ignores AWS keys already in the shell, so a work account is never used
+  by mistake.
+- **Ansible** ([infra/ansible/wireguard.yml](infra/ansible/wireguard.yml)) installs
+  WireGuard, turns on forwarding and NAT, generates the keys on the VPS once (the
+  server key never leaves it) and writes `secrets/wireguard/client.conf` plus
+  `client.png`, a QR code for the WireGuard phone app. Safe to run again.
+
+The client config sends **all** traffic through the VPS. Use it on a phone; on a
+work laptop it would fight the company's own network rules.
+
+`scripts/terraform.sh destroy` removes everything; `apply` and `ansible.sh`
+bring it back in about two minutes (with a new IP and new keys).
+
+### Check it
+
+```bash
+python lab/checks_phase2.py         # start a WireGuard client container, run three checks, stop it
+python lab/checks_phase2.py --keep  # same, but leave the client connected
+```
+
+or open the dashboard's phase 2 page. The client container
+([lab/wg-client/](lab/wg-client/)) brings the tunnel up by hand (`wg-quick` needs
+sysctls that are read-only in a container) and reaches the VPS over SSH to look at
+the other end. From a real run:
+
+```
+PASS tunnel: handshake 3 s ago and 10.8.0.1 answered 3 of 3 pings
+PASS ip: ifconfig.me sees the VPS (13.58.30.182) instead of this machine (203.0.113.7, redacted)
+PASS encryption: the secret is readable in the tunnel and in none of the 14 datagrams on the wire
+```
+
+The round trip to Ohio is about 150 ms. The AWS account was created in the new
+"projects" experience, which allows only one region; São Paulo was refused.
+
 ## Repository layout
 
 ```
@@ -160,9 +223,14 @@ lab/               the Docker lab: checks, dashboard and helpers
   whoami.py        fake website that answers with the caller's IP
   attack.py        sends forged datagrams the server must reject
   checks.py        the four phase 1 checks (command line and dashboard)
+  checks_phase2.py the three phase 2 checks, against the VPS
+  wg-client/       WireGuard client container used by the phase 2 checks
   dashboard.py     local dashboard server (standard library only)
-  dashboard/       the dashboard page
+  dashboard/       the dashboard pages, one per phase
+infra/terraform/   phase 2 cloud machine (AWS)
+infra/ansible/     phase 2 WireGuard setup, plus the image Ansible runs in
 scripts/demo.sh    runs lab/checks.py from bash
+scripts/terraform.sh, scripts/ansible.sh   run both tools in Docker
 docker-compose.yml phase 1 topology: client, server and website
 tests/             unit tests (pytest)
 secrets/           generated keys (git-ignored)

@@ -187,6 +187,16 @@ def check_encryption() -> dict:
     tun_text = in_service("vpn-server", "tcpdump", "-r", "/tmp/tun.pcap", "-A").stdout
     wire_text = in_service("vpn-server", "tcpdump", "-r", "/tmp/wire.pcap", "-X").stdout
     wire_ascii = in_service("vpn-server", "tcpdump", "-r", "/tmp/wire.pcap", "-A").stdout
+    return judge_encryption(tun_text, wire_text, wire_ascii, port=51821)
+
+
+def judge_encryption(tun_text: str, wire_text: str, wire_ascii: str, port: int, **labels: str) -> dict:
+    """Compare a capture inside the tunnel with one on the wire (shared by both phases).
+
+    tun_text is `tcpdump -A` of the decrypted side, wire_text and wire_ascii are
+    `tcpdump -X` and `-A` of the encrypted datagrams on UDP `port`. Extra
+    keyword labels are passed to the dashboard as they are.
+    """
     tun_packets, wire_packets = _packets(tun_text), _packets(wire_text)
 
     # The request as the server's OS sees it after decryption.
@@ -201,7 +211,7 @@ def check_encryption() -> dict:
         found = re.search(r"length (\d+)", packet[0])
         return int(found.group(1)) if found else 0
 
-    from_client = [p for p in wire_packets if re.search(r"> \S+\.51821:", p[0])]
+    from_client = [p for p in wire_packets if re.search(rf"> \S+\.{port}:", p[0])]
     carrier = max(from_client, key=length, default=None)
 
     in_tun = SECRET in tun_text
@@ -209,14 +219,16 @@ def check_encryption() -> dict:
     captured_all = len(wire_packets) >= len(tun_packets) > 0
     passed = in_tun and not on_wire and captured_all
     if passed:
-        summary = f"the secret is readable in tun0 and in none of the {len(wire_packets)} datagrams on the wire"
+        summary = f"the secret is readable in the tunnel and in none of the {len(wire_packets)} datagrams on the wire"
     elif on_wire:
         summary = "the secret was found on the wire"
     else:
-        summary = (f"captures incomplete: {len(tun_packets)} packets in tun0, "
+        summary = (f"captures incomplete: {len(tun_packets)} packets in the tunnel, "
                    f"{len(wire_packets)} datagrams on the wire")
     return result("encryption", passed, summary, {
         "secret": SECRET,
+        "port": port,
+        **labels,
         "tun_request": request,
         "tun_packets": len(tun_packets),
         "wire_packets": len(wire_packets),
@@ -252,6 +264,14 @@ CHECKS = {
 }
 
 
+LOG_SERVICES = ("vpn-server", "vpn-client")
+
+
+def log_command(service: str) -> list[str]:
+    """The command whose output the dashboard streams as the live log."""
+    return ["docker", "compose", "logs", "--follow", "--no-log-prefix", "--tail", "200", service]
+
+
 def run_check(name: str) -> dict:
     """Run one test by name; a docker failure becomes a failed result, not a crash."""
     try:
@@ -263,20 +283,24 @@ def run_check(name: str) -> dict:
 # --- command line ------------------------------------------------------------------
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Start the phase 1 lab and run its four tests.")
-    parser.add_argument("--keep", action="store_true", help="leave the containers running afterwards")
+def cli(description: str, start, stop, checks: dict, stop_hint: str) -> int:
+    """Start an environment, run every check, print PASS/FAIL, stop it (shared by both phases)."""
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--keep", action="store_true", help="leave it running afterwards")
     args = parser.parse_args()
 
     use_color = sys.stdout.isatty()
     mark = {True: "\033[32mPASS\033[0m" if use_color else "PASS",
             False: "\033[31mFAIL\033[0m" if use_color else "FAIL"}
+    results = []
     try:
-        print("Starting the lab (build, key, containers)...", flush=True)
-        up()
-        results = []
-        for name in CHECKS:
-            outcome = run_check(name)
+        print("Starting...", flush=True)
+        start()
+        for name, check in checks.items():
+            try:
+                outcome = check()
+            except LabError as exc:
+                outcome = result(name, False, str(exc), {})
             results.append(outcome)
             print(f"{mark[outcome['passed']]} {name}: {outcome['summary']}", flush=True)
     except LabError as exc:
@@ -284,12 +308,19 @@ def main() -> int:
         return 1
     finally:
         if not args.keep:
-            compose("down", "--remove-orphans", timeout=120, check=False)
+            try:
+                stop()
+            except LabError as exc:
+                print(f"could not stop: {exc}", file=sys.stderr)
     failures = sum(not r["passed"] for r in results)
     print(f"{mark[failures == 0]} {len(results) - failures} of {len(results)} tests passed")
     if args.keep:
-        print("Containers are still running. Stop them with: docker compose down")
+        print(f"Still running. Stop it with: {stop_hint}")
     return 1 if failures else 0
+
+
+def main() -> int:
+    return cli("Start the phase 1 lab and run its four tests.", up, down, CHECKS, "docker compose down")
 
 
 if __name__ == "__main__":

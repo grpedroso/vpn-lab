@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (git-ignored).
+
+admin_cidr = "203.0.113.7/32" # your public IP: curl -4 ifconfig.me
+
+# ARM instead of x86:
+# instance_type = "t4g.micro"

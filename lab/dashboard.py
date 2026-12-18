@@ -1,16 +1,19 @@
-"""Local dashboard for the phase 1 lab.
+"""Local dashboard for the lab: phase 1 at /, phase 2 at /phase2.html.
 
     python lab/dashboard.py            # then open http://127.0.0.1:8080
     python lab/dashboard.py --port 9000
 
-Serves the page in lab/dashboard/ and a small JSON API that drives
-lab/checks.py. Standard library only. It listens on 127.0.0.1 and refuses
+Serves the pages in lab/dashboard/ and a small JSON API that drives
+lab/checks.py (phase 1) and lab/checks_phase2.py (phase 2). Standard library only. It listens on 127.0.0.1 and refuses
 requests from other pages, because its endpoints start and stop containers.
 
     GET  /api/status            container states
     POST /api/up | /api/down    start or stop the lab
     POST /api/check/<name>      run one test: tunnel, ip, encryption, tamper
     GET  /api/logs?service=...  live log of vpn-server or vpn-client (Server-Sent Events)
+
+The same routes under /api/p2/ drive phase 2 (its log services: vps,
+wireguard-client). Phase 2 never creates or deletes cloud resources.
 """
 
 from __future__ import annotations
@@ -26,9 +29,11 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import checks
+import checks_phase2
+
+PHASES = {"/api/p2/": checks_phase2, "/api/": checks}  # longest prefix first
 
 STATIC = Path(__file__).resolve().parent / "dashboard"
-LOG_SERVICES = ("vpn-server", "vpn-client")
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -48,16 +53,19 @@ class Handler(BaseHTTPRequestHandler):
         if not self._trusted():
             return
         url = urlparse(self.path)
-        if url.path == "/api/status":
-            self._json(checks.status())
-        elif url.path == "/api/logs":
-            service = parse_qs(url.query).get("service", ["vpn-server"])[0]
-            if service not in LOG_SERVICES:
+        phase, route = self._route(url.path)
+        if phase is None:
+            self._static(url.path)
+        elif route == "status":
+            self._json(phase.status())
+        elif route == "logs":
+            service = parse_qs(url.query).get("service", [phase.LOG_SERVICES[0]])[0]
+            if service not in phase.LOG_SERVICES:
                 self._json({"error": f"unknown service {service!r}"}, HTTPStatus.BAD_REQUEST)
             else:
-                self._stream_logs(service)
+                self._stream_logs(phase.log_command(service))
         else:
-            self._static(url.path)
+            self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
         if not self._trusted():
@@ -67,18 +75,28 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-Lab") != "1":
             self._json({"error": "missing X-Lab header"}, HTTPStatus.FORBIDDEN)
             return
-        path = urlparse(self.path).path
-        if path == "/api/up":
-            self._exclusive(checks.up)
-        elif path == "/api/down":
-            self._exclusive(checks.down)
-        elif path.startswith("/api/check/") and path.removeprefix("/api/check/") in checks.CHECKS:
-            name = path.removeprefix("/api/check/")
-            self._exclusive(lambda: checks.run_check(name))
+        phase, route = self._route(urlparse(self.path).path)
+        name = route.removeprefix("check/")
+        if phase is None:
+            self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+        elif route == "up":
+            self._exclusive(phase.up)
+        elif route == "down":
+            self._exclusive(phase.down)
+        elif route.startswith("check/") and name in phase.CHECKS:
+            self._exclusive(lambda: phase.run_check(name))
         else:
             self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
 
     # -- helpers ---------------------------------------------------------------------
+
+    @staticmethod
+    def _route(path: str):
+        """Split /api/p2/check/ip into (checks_phase2, "check/ip"); (None, path) if not an API call."""
+        for prefix, phase in PHASES.items():
+            if path.startswith(prefix):
+                return phase, path.removeprefix(prefix)
+        return None, path
 
     def _trusted(self) -> bool:
         """Only answer requests addressed to this machine (blocks DNS rebinding)."""
@@ -123,8 +141,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _stream_logs(self, service: str) -> None:
-        """Follow `docker compose logs` and forward each line as a Server-Sent Event.
+    def _stream_logs(self, command: list[str]) -> None:
+        """Run a log command and forward each line as a Server-Sent Event.
 
         When the container is not running the command ends at once; the
         browser's EventSource reconnects by itself a few seconds later.
@@ -134,8 +152,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         proc = subprocess.Popen(
-            ["docker", "compose", "logs", "--follow", "--no-log-prefix", "--tail", "200", service],
-            cwd=checks.ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            command, cwd=checks.ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             text=True, encoding="utf-8", errors="replace",
         )
         try:
@@ -155,7 +172,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Dashboard for the phase 1 VPN lab.")
+    parser = argparse.ArgumentParser(description="Dashboard for the VPN lab.")
     parser.add_argument("--port", type=int, default=8080, help="default: 8080")
     args = parser.parse_args()
 

@@ -18,3 +18,11 @@ Thumbs.db
 
 # Hallmark design tool cache
 .hallmark/
+
+# Terraform: state holds account details; tfvars holds account IDs
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+tfplan

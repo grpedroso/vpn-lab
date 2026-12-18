@@ -11,12 +11,15 @@
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
 </head>
-<body>
+<body data-api="/api">
 
 <header class="bar">
   <div class="container bar__inner">
     <a class="wordmark" href="/" aria-label="VPN Lab dashboard, home">VPN Lab</a>
-    <p class="bar__phase">Phase 1, our VPN in Docker</p>
+    <nav class="phases" aria-label="Phases">
+      <a href="/" aria-current="page">Phase 1, our VPN in Docker</a>
+      <a href="/phase2.html">Phase 2, WireGuard on the VPS</a>
+    </nav>
     <div class="env" aria-labelledby="env-label">
       <span id="env-label" class="visually-hidden">Lab containers</span>
       <ul class="env__list" id="env-list" aria-live="polite">
