@@ -144,7 +144,10 @@ def check_ip_change() -> dict:
 
 def check_encryption() -> dict:
     """Test 3: one request with a secret header, captured on the VPS inside wg0 and on the wire."""
-    capture = subprocess.Popen(ssh_command(
+    if on_vps("true").returncode != 0:
+        raise LabError("cannot SSH to the VPS. If your public IP changed, put the new one in "
+                       "infra/terraform/terraform.tfvars and run scripts/terraform.sh apply")
+    capture =subprocess.Popen(ssh_command(
         "sudo rm -f /tmp/wire.pcap /tmp/tun.pcap; "
         f"sudo timeout 8 tcpdump -i any -U -w /tmp/wire.pcap udp port {PORT} 2>/dev/null & "
         "sudo timeout 8 tcpdump -i wg0 -U -w /tmp/tun.pcap tcp port 80 2>/dev/null & wait"),
